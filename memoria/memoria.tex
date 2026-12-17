@@ -492,8 +492,9 @@ resuelve el problema en todas las semillas.
 \item DQN, con memoria de repetición y red objetivo ($C=250$), alcanza
 $-85{,}4\pm3{,}7$, el mismo nivel que una heurística diseñada con conocimiento
 físico, en unos $57\,000$ pasos de entorno.
-\item La red objetivo es imprescindible: sin ella ($C=1$) dos de cinco semillas
-no aprenden; y sincronizarla demasiado poco ($C=2500$) también falla.
+\item La red objetivo es imprescindible: sin ella ($C=1$) la política no se
+estabiliza ($-284$ en validación frente a $-85$); y sincronizarla demasiado poco
+($C=2500$) también falla ($-402$).
 \item Q-learning con discretización queda muy por detrás ($-224$, y $-173$ con
 6 veces más episodios). La limitación es la representación tabular, no la
 cantidad de experiencia.

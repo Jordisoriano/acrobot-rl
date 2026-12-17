@@ -4,3 +4,5 @@ __pycache__/
 memoria/*.aux
 memoria/*.log
 memoria/*.out
+results/smoke_test/
+models/smoke_test/

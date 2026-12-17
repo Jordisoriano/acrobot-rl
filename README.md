@@ -34,11 +34,22 @@ Cada experimento está descrito en un YAML de `configs/` (entorno, episodios,
 semillas, exploración, evaluación e hiperparámetros). Nada está escrito a mano
 en el código.
 
+Prueba rápida de que todo funciona (1-2 min, no es un experimento de la memoria):
+
 ```bash
-python run.py --config configs/sweep_qlearning.yaml   # barrido de alpha y n_bins (50 ejecuciones)
+python run.py --config configs/smoke_test.yaml
+python check_determinism.py      # la misma semilla da exactamente el mismo resultado
+```
+
+Experimentos de la memoria, en este orden:
+
+```bash
+python select_heuristic.py                            # elección del baseline heurístico
+python run.py --config configs/sweep_qlearning.yaml   # rejilla alpha x n_bins (125 ejecuciones)
 python run.py --config configs/sweep_dqn.yaml         # barrido de gamma y C (50 ejecuciones)
 python run.py --config configs/main.yaml              # experimento final, 10 semillas
 python make_figures.py                                # figuras y tablas
+python overestimation.py                              # sesgo de los Q-valores de DQN y Double DQN
 ```
 
 - `--workers N` fija el número de procesos en paralelo (por defecto, núcleos − 2).
@@ -46,17 +57,11 @@ python make_figures.py                                # figuras y tablas
 - Las ejecuciones ya terminadas se saltan, así que se puede interrumpir y relanzar.
 
 Tiempos orientativos en un Intel Core Ultra 7 155H (16 núcleos) con unos 15
-procesos: barrido de Q-learning ≈ 2 min; cada ejecución de DQN tarda entre
+procesos: rejilla de Q-learning ≈ 20 min; cada ejecución de DQN tarda entre
 6 y 50 min según lo que aprenda (los episodios que no llegan al objetivo duran
 500 pasos), así que el barrido de DQN lleva alrededor de 1 h y el experimento
 final unos 30 min. No lances dos `run.py` a la vez con muchos procesos: se
 reparten los mismos núcleos y todo va mucho más lento.
-
-Análisis adicional (sesgo de los Q-valores de DQN y Double DQN):
-
-```bash
-python overestimation.py
-```
 
 ## Resultados principales
 
@@ -68,8 +73,8 @@ torno a −80, el mínimo es −500).
 |---|---|---|---|
 | Aleatorio | −498.9 ± 1.2 | 1 % | – |
 | Heurística (bombeo de energía) | −86.4 | 100 % | – |
-| Q-learning discretizado (500 ep.) | −282.0 ± 86.4 | 82 % | 164k |
-| Q-learning discretizado (3000 ep.) | −235.9 ± 71.8 | 95 % | 850k |
+| Q-learning discretizado (500 ep.) | −224.1 ± 48.4 | 97 % | 144k |
+| Q-learning discretizado (3000 ep.) | −173.0 ± 20.5 | 99 % | 685k |
 | DQN | −85.4 ± 3.7 | 100 % | 57k |
 | Double DQN | −89.1 ± 11.7 | 99 % | 57k |
 
@@ -92,6 +97,9 @@ acrobot_rl/
   qlearning_discrete.py  Q-learning tabular con discretización
   dqn.py                 DQN, Double DQN y memoria de repetición
   experiment.py          bucle común de entrenamiento y evaluación, semillas
+select_heuristic.py      elige la regla heurística (con semillas propias)
+check_determinism.py     comprueba que los resultados son reproducibles
+overestimation.py        mide la sobreestimación de los Q-valores
 configs/                 un YAML por experimento
 results/<experimento>/   resultados en crudo: un JSON por ejecución (curvas y evaluación)
 results/summary_*.csv    resúmenes que usa la memoria
@@ -106,8 +114,14 @@ run.py · make_figures.py · demo.py
 - Semillas fijadas para Python, NumPy, el `reset` del entorno, el espacio de
   acciones y la red (`random_state`). La misma configuración da el mismo
   resultado bit a bit en la misma máquina.
-- La evaluación final usa 100 episodios con la política voraz (ε = 0) y
-  semillas de entorno (100000–100099) que nunca se usan en el entrenamiento.
+- Tres conjuntos de semillas de entorno separados: entrenamiento
+  (`semilla·10000 + episodio`), validación (150000–150009, evaluaciones
+  intermedias cada 25 episodios, con las que se eligen los hiperparámetros) y
+  test (100000–100099, evaluación final de 100 episodios con la política
+  voraz, ε = 0). La heurística se eligió con otras semillas (300000–300049).
+- Algunas ejecuciones de DQN del experimento final (semillas 0–4) son las
+  mismas que las del barrido, con idéntica configuración: sus JSON llevan el
+  campo `note` y no tienen modelo guardado.
 - `requirements.txt` fija las versiones exactas.
 
 ## Uso de IA

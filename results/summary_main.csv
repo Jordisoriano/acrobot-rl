@@ -1,7 +1,7 @@
 label,metodo,semillas,retorno_medio,dt_entre_semillas,dt_episodios,mejor_semilla,peor_semilla,tasa_exito,long_media_ep,pasos_entreno,semillas_umbral,pasos_hasta_umbral,tiempo_entreno_s
 random,Aleatorio,10,-498.852,1.203,13.291,-496.790,-500.000,0.012,498.864,0.000,-,,0.000
 heuristic,Heurística (bombeo),10,-86.400,0.000,26.495,-86.400,-86.400,1.000,87.400,0.000,-,,0.000
-qlearning,Q-learning discretizado,10,-281.984,86.425,127.931,-192.450,-500.000,0.816,282.800,163668.700,0/10,,136.604
-qlearning_long,Q-learning discretizado (3000 ep.),10,-235.859,71.760,100.580,-152.370,-385.970,0.946,236.805,849765.500,0/10,,566.114
+qlearning,Q-learning discretizado,10,-224.074,48.364,87.340,-139.370,-306.970,0.973,225.047,143954.900,0/10,,41.518
+qlearning_long,Q-learning discretizado (3000 ep.),10,-173.003,20.485,62.682,-144.440,-215.640,0.988,173.991,684889.900,0/10,,5369.816
 dqn,DQN,10,-85.373,3.651,28.548,-79.780,-91.960,0.997,86.370,57345.400,10/10,21636.000,386.979
 double_dqn,Double DQN,10,-89.132,11.659,41.366,-78.550,-120.830,0.992,90.124,56799.100,10/10,21379.000,397.130

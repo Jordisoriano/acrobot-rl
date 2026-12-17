@@ -18,6 +18,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+# El equipo se suspendió durante estas ejecuciones y su tiempo medido no es
+# fiable; se estima con la velocidad (s/paso) de Q-learning de 500 episodios.
+UNRELIABLE_TIME = {'qlearning_long': r'$\approx$200$^{*}$'}
 THRESHOLD = -100   # umbral de eficiencia de muestras (fijado antes del experimento)
 FIG = 'figures'
 os.makedirs(FIG, exist_ok=True)
@@ -83,6 +86,8 @@ def summary_main(main):
             f"{r['semillas_umbral']}" + ('' if np.isnan(r['pasos_hasta_umbral']) else f" ({r['pasos_hasta_umbral']/1000:.0f}k)"))
         steps = '--' if r['pasos_entreno'] == 0 else f"{r['pasos_entreno']/1000:.0f}k"
         t = '--' if r['tiempo_entreno_s'] < 1 else f"{r['tiempo_entreno_s']:.0f}"
+        if r['label'] in UNRELIABLE_TIME:
+            t = UNRELIABLE_TIME[r['label']]
         lines.append(f"{r['metodo']} & ${r['retorno_medio']:.1f} \\pm {r['dt_entre_semillas']:.1f}$ & "
                      f"{100*r['tasa_exito']:.0f}\\,\\% & {r['long_media_ep']:.0f} & {steps} & {thr} & {t} \\\\")
     lines += [r'\bottomrule', r'\end{tabular}']
@@ -148,52 +153,82 @@ def fig_learning_curves(main):
     plt.close(fig)
 
 
+def validation(run):
+    """Métrica de validación para elegir hiperparámetros: media de las 4 últimas
+    evaluaciones intermedias (episodios 425-500, semillas de validación
+    150000-150009). Nunca se usan las semillas de la evaluación final (test)."""
+    return float(np.mean(run['log']['eval_return_mean'][-4:]))
+
+
 def fig_sweeps():
-    specs = [('sweep_qlearning', 'alpha', r'Tasa de aprendizaje $\alpha$', 'Q-learning', True),
-             ('sweep_qlearning', 'n_bins', 'Intervalos por variable (n_bins)', 'Q-learning', False),
-             ('sweep_dqn', 'gamma', r'Factor de descuento $\gamma$', 'DQN', False),
-             ('sweep_dqn', 'target_update_freq', 'Sincronización de la red objetivo C (pasos)', 'DQN', True)]
     rows = []
-    fig, axes = plt.subplots(2, 2, figsize=(10, 6.6))
-    for ax, (name, param, xlabel, title, logx) in zip(axes.ravel(), specs):
-        res = load(name)
-        vals, means, stds, seed_pts = [], [], [], []
-        for label, runs in res.items():
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.2), gridspec_kw={'width_ratios': [1.15, 1, 1]})
+    # (a) rejilla de Q-learning
+    res = load('sweep_qlearning')
+    alphas = sorted({r[0]['params']['alpha'] for r in res.values()})
+    bins = sorted({r[0]['params']['n_bins'] for r in res.values()})
+    M = np.full((len(alphas), len(bins)), np.nan)
+    for label, runs in res.items():
+        a, n = runs[0]['params']['alpha'], runs[0]['params']['n_bins']
+        val = [validation(r) for r in runs]
+        test = [r['final_eval']['return_mean'] for r in runs]
+        M[alphas.index(a), bins.index(n)] = np.mean(val)
+        rows.append({'barrido': 'sweep_qlearning', 'alpha': a, 'n_bins': n, 'validacion_media': np.mean(val),
+                     'validacion_dt': np.std(val), 'test_media': np.mean(test), 'semillas': len(runs)})
+    ax = axes[0]
+    im = ax.imshow(M, cmap='viridis', origin='lower', aspect='auto')
+    for i in range(len(alphas)):
+        for j in range(len(bins)):
+            if not np.isnan(M[i, j]):
+                best = M[i, j] == np.nanmax(M)
+                ax.text(j, i, f'{M[i, j]:.0f}', ha='center', va='center', fontsize=8,
+                        color='k' if M[i, j] > np.nanmean(M) else 'w', fontweight='bold' if best else None)
+    ax.set_xticks(range(len(bins)), bins); ax.set_yticks(range(len(alphas)), [f'{a:g}' for a in alphas])
+    ax.set_xlabel('Intervalos por variable (n_bins)'); ax.set_ylabel(r'Tasa de aprendizaje $\alpha$')
+    ax.grid(False)
+    n_seeds = len(next(iter(res.values()))) if res else 0
+    ax.set_title(f'(a) Q-learning: retorno de validación ({n_seeds} semillas)', fontsize=9)
+    fig.colorbar(im, ax=ax)
+    # (b), (c) DQN
+    dres = load('sweep_dqn')
+    for ax, param, title in [(axes[1], 'gamma', r'(b) DQN: barrido de $\gamma$'),
+                             (axes[2], 'target_update_freq', '(c) DQN: barrido de C (red objetivo)')]:
+        vals, means, stds, pts = [], [], [], []
+        for label, runs in dres.items():
             if f'__{param}=' not in label:
                 continue
             v = float(label.split('=')[1])
-            seed_means = [r['final_eval']['return_mean'] for r in runs]
-            vals.append(v); means.append(np.mean(seed_means)); stds.append(np.std(seed_means))
-            seed_pts.append(seed_means)
-            rows.append({'barrido': name, 'parametro': param, 'valor': v, 'retorno_medio': np.mean(seed_means),
-                         'dt_entre_semillas': np.std(seed_means),
-                         'tasa_exito': np.mean([r['final_eval']['success_rate'] for r in runs]),
-                         'semillas': len(runs)})
+            val = [validation(r) for r in runs]
+            test = [r['final_eval']['return_mean'] for r in runs]
+            vals.append(v); means.append(np.mean(val)); stds.append(np.std(val)); pts.append(val)
+            rows.append({'barrido': 'sweep_dqn', param: v, 'validacion_media': np.mean(val),
+                         'validacion_dt': np.std(val), 'test_media': np.mean(test), 'semillas': len(runs)})
         if not vals:
             ax.set_visible(False); continue
         idx = np.argsort(vals)
         vals, means, stds = np.array(vals)[idx], np.array(means)[idx], np.array(stds)[idx]
-        seed_pts = [seed_pts[i] for i in idx]
+        pts = [pts[i] for i in idx]
         xs = 1 / (1 - vals) if param == 'gamma' else vals
-        ax.errorbar(xs, means, yerr=stds, marker='o', capsize=3, color='#1f77b4' if title == 'Q-learning' else '#d62728')
-        for v, pts in zip(xs, seed_pts):
-            ax.scatter([v] * len(pts), pts, s=8, color='k', alpha=0.35, zorder=3)
-        if logx or param == 'gamma':
-            ax.set_xscale('log')
+        ax.errorbar(xs, means, yerr=stds, marker='o', capsize=3, color='#d62728')
+        for x, p in zip(xs, pts):
+            ax.scatter([x] * len(p), p, s=8, color='k', alpha=0.35, zorder=3)
+        ax.set_xscale('log')
         if param == 'gamma':
             ax.set_xticks(xs, [f'{v:g}\n({x:.0f})' for v, x in zip(vals, xs)])
-            xlabel = r'Factor de descuento $\gamma$ (horizonte $1/(1-\gamma)$, escala log)'
+            ax.set_xlabel(r'$\gamma$ (horizonte efectivo $1/(1-\gamma)$)')
         else:
             ax.set_xticks(vals, [f'{v:g}' for v in vals])
+            ax.set_xlabel('C: pasos entre sincronizaciones (C = 1: sin red objetivo)')
         ax.minorticks_off()
-        ax.set_xlabel(xlabel)
-        ax.set_ylabel('Retorno eval. final (100 ep.)')
-        ax.set_title(f'{title}: barrido de {param} ({len(seed_pts[0])} semillas)', fontsize=9)
+        ax.set_ylim(-520, -50)
+        ax.set_ylabel('Retorno de validación')
+        ax.set_title(f'{title} ({len(pts[0])} semillas)', fontsize=9)
     fig.tight_layout()
     fig.savefig(os.path.join(FIG, 'sweeps.png'))
     plt.close(fig)
-    pd.DataFrame(rows).to_csv('results/summary_sweeps.csv', index=False, float_format='%.3f')
-    print(pd.DataFrame(rows).to_string(index=False))
+    df = pd.DataFrame(rows)
+    df.to_csv('results/summary_sweeps.csv', index=False, float_format='%.3f')
+    print(df.to_string(index=False))
 
 
 def fig_qtable(model_path, n_bins):

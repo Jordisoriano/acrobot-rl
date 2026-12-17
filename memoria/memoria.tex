@@ -111,11 +111,12 @@ $(\theta_1,\theta_2,\dot\theta_1,\dot\theta_2)$ se divide en $n$ intervalos
 iguales con \texttt{np.digitize}, como en la Práctica~7A. Los ángulos cubren
 $[-\pi,\pi]$. Para las velocidades se usa el 50\,\% central del rango
 ($\pm2\pi$ y $\pm4{,}5\pi$), porque los valores extremos casi no se visitan y
-las celdas de los extremos recogen todo lo que queda fuera. Con $n=6$ (el valor
-elegido por el barrido) hay $6^4=1296$ estados y $3888$ valores $Q$. La tabla
+las celdas de los extremos recogen todo lo que queda fuera. Con $n=4$ (el valor
+elegido por el barrido) hay $4^4=256$ estados y $768$ valores $Q$. La tabla
 es un \texttt{defaultdict}, así que solo ocupa memoria lo visitado. Se
 discretizan los ángulos y no los senos y cosenos porque así bastan 4 variables
-en lugar de 6: con 6 variables y $n=6$ habría $46\,656$ estados.
+en lugar de 6: con 6 variables y $n=4$ habría $4096$ estados, y con $n=6$,
+$46\,656$.
 
 %=====================================================================
 \section{Métodos}
@@ -132,8 +133,11 @@ episodio, con $\varepsilon$ de 1 a 0,01 en el 25\,\% de los episodios (regla
 de energía:} aplicar par $-1$ si $\dot\theta_1>0$ y $+1$ si no, es decir, un
 par de sentido contrario al giro del primer eslabón. Se eligió probando 7
 reglas de una línea (signo de $\dot\theta_1$, de $\dot\theta_2$, de su suma y
-diferencia, y par constante) con 20 episodios cada una; la regla con el signo
-cambiado ($+1$ si $\dot\theta_1>0$) no llega nunca al objetivo. Esta baseline
+diferencia, y par constante) con 50 episodios cada una y semillas de entorno
+propias (\texttt{select\_heuristic.py}), distintas de las de la evaluación
+final: obtiene $-84{,}5$, muy cerca de la regla con $\dot\theta_2$ ($-85{,}2$),
+mientras que la regla con el signo cambiado ($+1$ si $\dot\theta_1>0$) no llega
+nunca al objetivo. Esta baseline
 es exigente: representa lo que consigue alguien que conoce la física del
 problema sin aprender nada.
 
@@ -144,7 +148,9 @@ Q(\phi(s),a)\leftarrow Q(\phi(s),a)+\alpha\Big[r+\gamma\max_{a'}Q(\phi(s'),a')-Q
 \]
 con el término $\gamma\max$ anulado si $s'$ es terminal. Es off-policy: aprende
 la política voraz mientras se comporta con $\varepsilon$-greedy. Los
-hiperparámetros son $\alpha$, $\gamma$ y el número de intervalos $n$. El
+hiperparámetros son $\alpha$, $\gamma$ y el número de intervalos $n$; $\gamma$ se
+fija en 0,99, el mismo valor que en DQN, para que ambos métodos optimicen el
+mismo objetivo. El
 principal inconveniente es que dos estados de la misma celda comparten valor
 aunque físicamente no sean equivalentes (la discretización hace que el
 problema deje de ser exactamente markoviano) y que no hay generalización entre
@@ -155,8 +161,11 @@ DQN (Mnih et al., 2015; Tema~7) sustituye la tabla por una red
 $Q_\theta(s,\cdot)$ que recibe las 6 componentes de la observación y devuelve
 los 3 Q-valores. Siguiendo la Práctica~7B, la red es un
 \texttt{MLPRegressor} de scikit-learn con dos capas ocultas de 64 neuronas
-ReLU, salida lineal y optimizador Adam ($\eta=10^{-3}$), entrenado con
-\texttt{partial\_fit} (un paso de gradiente por llamada). Los dos componentes
+ReLU, salida lineal y optimizador Adam ($\eta=10^{-3}$, con la regularización
+L2 por defecto de scikit-learn, $10^{-4}$), entrenado con
+\texttt{partial\_fit} (un paso de gradiente por llamada). La tasa de
+aprendizaje, el minilote, la memoria y el tamaño de la red se toman de la
+Práctica~7 y no se ajustan. Los dos componentes
 que estabilizan el aprendizaje son:
 \begin{itemize}
 \item \textbf{Memoria de repetición} circular de $50\,000$ transiciones
@@ -200,30 +209,41 @@ criterio de parada es ese número fijo de episodios, decidido antes de los
 experimentos; no hay parada temprana ni se guarda el «mejor» modelo, sino el
 del final del entrenamiento. Como experimento adicional, Q-learning se entrena
 también 3000 episodios para separar el efecto del presupuesto del de la
-representación.
+representación (con la misma regla 25/75, así que en ese caso $\varepsilon$
+decae a lo largo de 750 episodios en lugar de 125).
 
 \paragraph{Semillas.} En cada ejecución se fijan las semillas de Python, NumPy,
 el espacio de acciones, el \texttt{reset} del entorno y la inicialización y
 el muestreo de la red. Los barridos usan 5 semillas (0--4) y el experimento
 final 10 (0--9). Ejecutar dos veces la misma configuración da exactamente el
-mismo resultado (lo comprobé: en el barrido de Q-learning la configuración base
-aparece dos veces y los 5 resultados coinciden).
+mismo resultado (\texttt{check\_determinism.py} lo comprueba para los tres
+métodos).
 
-\paragraph{Barridos.} Uno a uno alrededor de una configuración base, con 5
-valores por hiperparámetro:
-Q-learning, $\alpha\in\{0{,}02;0{,}05;0{,}1;0{,}2;0{,}4\}$ y
-$n\in\{4,6,8,10,12\}$ (base $\alpha=0{,}1$, $n=8$);
-DQN, $\gamma\in\{0{,}9;0{,}95;0{,}98;0{,}99;0{,}995\}$ y
-$C\in\{1,50,250,1000,2500\}$ pasos (base $\gamma=0{,}99$, $C=250$).
+\paragraph{Entrenamiento, validación y test.} Se usan tres conjuntos de
+semillas de entorno que no se solapan: \emph{entrenamiento} (cada episodio
+tiene la suya), \emph{validación} (150\,000--150\,009) y \emph{test}
+(100\,000--100\,099). Cada 25 episodios se evalúa la política voraz
+($\varepsilon=0$, sin actualizar nada) en los 10 episodios de validación. Los
+hiperparámetros se eligen con la \textbf{media de las cuatro últimas
+evaluaciones de validación} (episodios 425--500), que además es menos sensible
+a una caída puntual al final que una sola evaluación. El test solo se usa para
+la evaluación final y nunca para elegir nada.
+
+\paragraph{Barridos.} En Q-learning, rejilla completa de
+$\alpha\in\{0{,}02;0{,}05;0{,}1;0{,}2;0{,}4\}$ por
+$n\in\{4,6,8,10,12\}$ (25 combinaciones $\times$ 5 semillas), porque los dos
+hiperparámetros interactúan: con celdas más pequeñas cada una se visita menos y
+conviene otro $\alpha$. En DQN, uno a uno alrededor de la configuración base
+($\gamma=0{,}99$, $C=250$), porque cada ejecución es mucho más cara:
+$\gamma\in\{0{,}9;0{,}95;0{,}98;0{,}99;0{,}995\}$ y
+$C\in\{1,50,250,1000,2500\}$ pasos.
 $C=1$ copia la red en cada paso, que equivale a no tener red objetivo, así que
 ese valor sirve además de \emph{ablation} de la red objetivo. Double DQN usa
 los mismos hiperparámetros que DQN.
 
-\paragraph{Evaluación separada del entrenamiento.} Cada 25 episodios se evalúa
-la política voraz ($\varepsilon=0$, sin actualizar nada) en 10 episodios. Al
-final, la política se evalúa en \textbf{100 episodios voraces} con semillas de
-entorno (100\,000--100\,099) que no se usan nunca en el entrenamiento y que son
-las mismas para todos los métodos.
+\paragraph{Evaluación final.} Al terminar el entrenamiento, la política se
+evalúa en \textbf{100 episodios voraces} con las semillas de test, las mismas
+para todos los métodos.
 
 \paragraph{Métricas.} Retorno de evaluación (media $\pm$ desviación típica
 entre semillas), tasa de éxito (porcentaje de episodios que terminan antes de
@@ -234,8 +254,8 @@ entrenamiento).
 
 \paragraph{Hardware.} Portátil con Intel Core Ultra 7 155H (16 núcleos) y
 32\,GB de RAM, sin GPU. Las ejecuciones se lanzan en paralelo, un proceso por
-ejecución con una sola hebra, así que los tiempos de la tabla son por
-ejecución con la CPU compartida.
+ejecución con una sola hebra. El número de procesos simultáneos varió entre
+experimentos, así que los tiempos de la tabla solo dan un orden de magnitud.
 
 %=====================================================================
 \section{Resultados}\label{sec:res}
@@ -244,23 +264,32 @@ ejecución con la CPU compartida.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.92\textwidth]{sweeps.png}
-\caption{Retorno de la evaluación final (100 episodios voraces) para cada
-valor del barrido. Punto grande: media de 5 semillas; barra: desviación típica
-entre semillas; puntos negros: cada semilla. Arriba, Q-learning discretizado;
-abajo, DQN.}
+\includegraphics[width=\textwidth]{sweeps.png}
+\caption{Barridos, medidos con el retorno de validación (media de las cuatro
+últimas evaluaciones intermedias). (a) Rejilla de Q-learning: media de 5
+semillas por celda; en negrita, la mejor. (b, c) DQN: media $\pm$ desviación
+típica entre 5 semillas; puntos negros: cada semilla.}
 \label{fig:sweeps}
 \end{figure}
 
-\textbf{Q-learning.} Con $\alpha=0{,}02$ el agente aprende demasiado despacio
-para 500 episodios ($-386$); a partir de $\alpha=0{,}1$ las diferencias quedan
-dentro de la variabilidad entre semillas, y $\alpha=0{,}4$ da la media más alta
-($-259$) y la menor dispersión. El número de intervalos muestra el compromiso
-típico de la discretización: con $n=4$ (256 estados) las celdas son tan grandes
-que mezclan situaciones que piden acciones distintas, y con $n=12$
-($20\,736$ estados) hay tantas celdas que en 500 episodios la mayoría se
-visitan pocas veces. El óptimo está en $n=6$ ($-224$). Para el experimento
-final se usa $\alpha=0{,}4$ y $n=6$.
+\textbf{Q-learning.} La rejilla (figura~\ref{fig:sweeps}a) muestra que el
+número de intervalos pesa más que $\alpha$: con 500 episodios, las
+discretizaciones finas ($n=10$ y $12$, de $10\,000$ a $20\,736$ estados) quedan
+por debajo de $-300$ con casi cualquier $\alpha$, porque la mayoría de las
+celdas se visitan muy pocas veces. También se ve la interacción que justifica
+hacer una rejilla y no un barrido uno a uno: cuanto más finas son las celdas,
+mayor $\alpha$ conviene: con $n=4$ el mejor es $\alpha=0{,}05$, con $n\geq6$
+los mejores son $0{,}2$ o $0{,}4$, y $\alpha=0{,}02$ pasa de $-252$ con $n=4$ a
+$-468$ con $n=12$. Con celdas más finas cada una recibe menos actualizaciones
+y necesita pasos más grandes. La mejor combinación en validación es
+$\alpha=0{,}05$, $n=4$ ($-235$), pero las seis mejores celdas están entre
+$-235$ y $-252$, dentro de la variación entre semillas ($\pm40$--$60$): no hay
+un óptimo nítido. Se usa $\alpha=0{,}05$, $n=4$.
+
+Una primera versión de este trabajo hacía el barrido uno a uno y combinaba los
+dos mejores valores por separado ($\alpha=0{,}4$ y $n=6$); esa combinación, que
+nunca se había probado junta, daba $-282$ en el experimento final, peor que
+cualquiera de las dos por separado. Por eso se pasó a la rejilla.
 
 \textbf{DQN.} El factor de descuento es el hiperparámetro más importante del
 trabajo. Con $\gamma=0{,}9$ ninguna semilla aprende ($-500$): el horizonte
@@ -269,18 +298,19 @@ $\approx$80--100 pasos que se tarda en subir el péndulo, así que, con una
 recompensa de $-1$ constante, todos los estados lejanos al objetivo valen casi
 lo mismo ($\approx-10$) y la red no tiene ninguna señal que la guíe. El
 rendimiento mejora de forma monótona con el horizonte hasta $\gamma=0{,}99$
-($-84{,}7\pm1{,}4$); $\gamma=0{,}995$ da lo mismo. Se elige $\gamma=0{,}99$
-por ser el más estable entre semillas.
+($-84{,}6$ en validación); $\gamma=0{,}995$ queda cerca ($-92{,}3$). Se elige
+$\gamma=0{,}99$.
 
 La frecuencia de sincronización $C$ tiene un óptimo claro entre 50 y 250
-pasos ($-87$ y $-85$, todas las semillas resuelven el problema). Los dos
-extremos fallan por motivos distintos. Con $C=1$ (equivale a \emph{no} tener
-red objetivo), dos de las cinco semillas no aprenden nunca ($-500$) y las otras
-tres se quedan en $-87$ a $-114$: es el problema del objetivo móvil del
-Tema~7, la red persigue un objetivo que cambia con cada paso de gradiente.
-Con $C=2500$ el objetivo se actualiza tan pocas veces (unas 50 en todo el
-entrenamiento) que el valor se propaga muy despacio y cuatro de cinco semillas
-no resuelven el problema en 500 episodios. Se elige $C=250$.
+pasos ($-93$ y $-85$ en validación). Los dos extremos fallan por motivos
+distintos. Con $C=1$ (equivale a \emph{no} tener red objetivo) la validación
+cae a $-284$: las cinco semillas quedan entre $-174$ y $-343$. Es el problema
+del objetivo móvil del Tema~7: la red persigue un objetivo que cambia con cada
+paso de gradiente y la política no se estabiliza. (En la evaluación final, que
+es una sola foto al acabar, tres de esas semillas parecían buenas; la media de
+validación muestra que no lo son de forma estable.) Con $C=2500$ el objetivo se
+actualiza tan pocas veces (unas 50 en todo el entrenamiento) que el valor se
+propaga muy despacio ($-402$). Se elige $C=250$.
 
 \subsection{Comparación final de los métodos}
 
@@ -306,7 +336,11 @@ $\pm$ desviación típica de las 10 medias por semilla. Éxito: episodios que
 terminan antes de 500 pasos. Pasos entreno: pasos de entorno en los 500 (o 3000)
 episodios. Última columna numérica: semillas cuya evaluación intermedia
 alcanza $-100$ y mediana de los pasos necesarios. Tiempo: por ejecución, con
-la CPU compartida entre 15 procesos.}
+la CPU compartida con otras ejecuciones (orientativo). $^{*}$Estimado: el
+equipo se suspendió durante esas ejecuciones; a la velocidad por paso de la
+de 500 episodios serían unos 200\,s. La heurística tiene
+desviación 0 entre semillas porque es determinista y se evalúa siempre en los
+mismos 100 episodios de test; entre episodios su desviación es 26.}
 \label{tab:main}
 \end{table}
 
@@ -331,10 +365,12 @@ la recompensa, una política tan buena como la regla diseñada a mano.
 por una semilla ($-121$); la mediana es $-87{,}1$ frente a $-85{,}0$ de DQN. La
 diferencia no es significativa (Mann--Whitney sobre las 10 medias por semilla,
 $p=0{,}68$).
-\item \textbf{Q-learning discretizado} queda muy lejos: $-282\pm86$, con un
-82\,\% de éxito, y ninguna semilla alcanza el umbral. Con 6 veces más episodios
-(3000, unos $850\,000$ pasos, 15 veces los de DQN) mejora a $-236\pm72$ y 95\,\%
-de éxito, pero sigue a más de 150 pasos de DQN.
+\item \textbf{Q-learning discretizado} queda muy lejos: $-224\pm48$, con un
+97\,\% de éxito, y ninguna semilla alcanza el umbral. Con 6 veces más episodios
+(3000, unos $685\,000$ pasos, 12 veces los de DQN) llega a $-173\pm20$ y
+99\,\% de éxito: una mejora significativa (Mann--Whitney, $p=0{,}014$), pero
+sigue unos 90 pasos por detrás de DQN, y ninguna evaluación intermedia de
+ninguna semilla pasa de $-109$.
 \item El \textbf{agente aleatorio} casi nunca llega al objetivo (1\,\% de los
 episodios), lo que confirma que el problema exige una política coordinada.
 \end{itemize}
@@ -344,7 +380,7 @@ episodios), lo que confirma que el problema exige una política coordinada.
 \begin{figure}[H]
 \centering
 \includegraphics[width=0.9\textwidth]{qlearning_policy_map.png}
-\caption{Tabla $Q$ final de Q-learning ($n=6$, semilla 0). (a) $V(s)=\max_aQ(s,a)$
+\caption{Tabla $Q$ final de Q-learning ($n=4$, semilla 0). (a) $V(s)=\max_aQ(s,a)$
 sobre las celdas de $(\theta_1,\theta_2)$, promediando las celdas de velocidad
 visitadas (blanco: no visitado). (b) Acción voraz sobre $(\theta_1,\dot\theta_1)$:
 $+1$ si en todas las celdas visitadas con esos valores la mejor acción es el
@@ -354,13 +390,14 @@ par $+1$, $-1$ si es el par $-1$, y valores intermedios si hay mezcla.}
 
 El mapa de valor (figura~\ref{fig:qmap}a) tiene sentido físico: los valores más
 bajos están en el centro ($\theta_1\approx0$, $\theta_2\approx0$: colgando), y
-los más altos (cerca de 0) cuando el primer eslabón está casi invertido
-($|\theta_1|>120^\circ$) y el segundo formando unos $90^\circ$ con él, que es
-justo donde el extremo está cerca de la línea objetivo. La política, en cambio
-(figura~\ref{fig:qmap}b), es muy fragmentada: no aparece la regla «par contrario
-a $\dot\theta_1$» que usa la heurística, sino una mezcla que cambia de celda a
-celda. Es lo que cabe esperar con celdas de $60^\circ$ y de $\approx2$\,rad/s:
-dentro de una misma celda hay estados que piden acciones opuestas.
+los más altos (cerca de 0) cuando el primer eslabón está por encima de la
+horizontal ($|\theta_1|>90^\circ$) y el segundo doblado hasta $90^\circ$ en el
+mismo sentido, que es justo donde el extremo está cerca de la línea objetivo.
+La política (figura~\ref{fig:qmap}b) solo se parece a la heurística en parte:
+en algunas celdas de velocidad alta aparece la regla «par contrario a
+$\dot\theta_1$» (rojo con $\dot\theta_1<0$, azul con $\dot\theta_1>0$), pero
+en las celdas de velocidad baja casi todo es mezcla. Es lo que cabe esperar con
+celdas de $90^\circ$ y de $\approx3$\,rad/s: dentro de una misma celda hay estados que piden acciones opuestas.
 
 \subsection{¿Funciona Double DQN? Medida de la sobreestimación}
 
@@ -383,17 +420,19 @@ red objetivo), pero en Acrobot hay poco que corregir.
 \section{Discusión y limitaciones}
 
 \paragraph{Por qué DQN supera tanto a Q-learning.} No es una cuestión de
-presupuesto: con 15 veces más experiencia, Q-learning sigue muy por debajo. La
+presupuesto: con 12 veces más experiencia, Q-learning mejora pero sigue muy
+por debajo y se estanca en torno a $-110$ en las mejores evaluaciones. La
 diferencia está en la \emph{representación}. La red recibe el estado continuo y
 generaliza: lo que aprende en un estado se transfiere a los estados parecidos.
 La tabla trata cada celda por separado y, sobre todo, mete en la misma celda
 estados que requieren acciones contrarias, así que el problema visto a través
 de la discretización deja de ser markoviano. Esto también explica que las
 políticas de Q-learning oscilen tanto durante el entrenamiento incluso con
-$\varepsilon=0{,}01$ (figura~\ref{fig:curves}a): una sola actualización con
-$\alpha=0{,}4$ puede cambiar la acción voraz de una celda grande, y con ello el
-comportamiento en muchos estados. El barrido de $n$ muestra que el problema no
-se arregla con celdas más pequeñas, porque entonces faltan visitas por celda.
+$\varepsilon=0{,}01$ (figura~\ref{fig:curves}a): unas pocas actualizaciones
+pueden cambiar la acción voraz de una celda grande, y con ello el
+comportamiento en todos los estados que caen en ella. La rejilla muestra que el
+problema no se arregla con celdas más pequeñas, porque entonces faltan visitas
+por celda.
 
 \paragraph{Por qué Double DQN no aporta.} La sobreestimación aparece cuando hay
 ruido en los Q-valores y muchas acciones entre las que elegir el máximo. En
@@ -420,20 +459,24 @@ $\approx-80$: las mejores semillas de DQN llegan a $-80$.
 
 \paragraph{Limitaciones.}
 \begin{itemize}
-\item Los barridos son de uno en uno: no se exploran interacciones (por ejemplo,
-$\alpha$ y $n$ juntos, o $C$ y la tasa de aprendizaje de la red).
+\item En DQN los barridos son de uno en uno: no se exploran interacciones (por
+ejemplo, $C$ y la tasa de aprendizaje de la red), y la tasa de aprendizaje, el
+minilote, la memoria y la red no se ajustan.
+\item Double DQN usa los hiperparámetros elegidos para DQN, sin ajuste propio;
+si acaso, esto favorece a DQN.
 \item 5 semillas en los barridos y 10 en el experimento final son suficientes
 para las diferencias grandes (tabular frente a DQN), pero no para distinguir
 DQN de Double DQN.
-\item Los tiempos de entrenamiento están medidos con la CPU compartida entre
-15 procesos, así que solo sirven para comparar métodos entre sí. Usar
+\item Los tiempos de entrenamiento están medidos con la CPU compartida por
+varias ejecuciones a la vez, así que solo dan un orden de magnitud. Usar
 \texttt{MLPRegressor} es cómodo y coherente con la práctica, pero mucho más
 lento que una red en PyTorch, porque cada llamada a \texttt{predict} tiene un
 coste fijo alto.
 \item Para cinco semillas de DQN del experimento final se reutilizaron los
 resultados del barrido, porque la configuración y la semilla son idénticas
 (el código es determinista). Por eso solo hay modelos guardados de las
-semillas 5--9 de DQN.
+semillas 5--9 de DQN. Esas cinco ejecuciones también se usaron para elegir
+$\gamma$ y $C$ (con la validación, no con el test).
 \item No se ha probado \emph{reward shaping} ni otras variantes (Dueling DQN,
 \emph{prioritized replay}).
 \end{itemize}
@@ -451,7 +494,7 @@ $-85{,}4\pm3{,}7$, el mismo nivel que una heurística diseñada con conocimiento
 físico, en unos $57\,000$ pasos de entorno.
 \item La red objetivo es imprescindible: sin ella ($C=1$) dos de cinco semillas
 no aprenden; y sincronizarla demasiado poco ($C=2500$) también falla.
-\item Q-learning con discretización queda muy por detrás ($-282$, y $-236$ con
+\item Q-learning con discretización queda muy por detrás ($-224$, y $-173$ con
 6 veces más episodios). La limitación es la representación tabular, no la
 cantidad de experiencia.
 \item Double DQN, el método no visto en clase, funciona como se espera pero no

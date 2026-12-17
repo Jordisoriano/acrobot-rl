@@ -15,6 +15,7 @@ for var in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):
 
 import argparse
 import copy
+import itertools
 import multiprocessing as mp
 
 import yaml
@@ -48,6 +49,13 @@ def expand_runs(cfg):
             spec = copy.deepcopy(cfg['base'])
             spec.setdefault('params', {})[param] = v
             add(f"{cfg['base']['method']}__{param}={v}", spec)
+    # rejilla: todas las combinaciones de los valores de 'grid'
+    if 'grid' in cfg:
+        names = list(cfg['grid'])
+        for combo in itertools.product(*(cfg['grid'][n] for n in names)):
+            spec = copy.deepcopy(cfg['base'])
+            spec.setdefault('params', {}).update(dict(zip(names, combo)))
+            add(cfg['base']['method'] + ''.join(f'__{n}={v}' for n, v in zip(names, combo)), spec)
     return runs
 
 

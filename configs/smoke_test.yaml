@@ -1,0 +1,14 @@
+# Prueba rápida (1-2 min): comprueba que todo se instala y se ejecuta.
+# No es un experimento de la memoria: pocos episodios y 2 semillas.
+name: smoke_test
+env_id: Acrobot-v1
+train_episodes: 20
+seeds: [0, 1]
+epsilon: {max: 1.0, min: 0.01, percentage_target: 0.25}
+eval: {every_episodes: 10, episodes_during_training: 2, final_episodes: 5}
+methods:
+  random: {method: random}
+  heuristic: {method: heuristic}
+  qlearning: {method: qlearning, params: {alpha: 0.1, gamma: 0.99, n_bins: 6}}
+  dqn: {method: dqn, params: {gamma: 0.99, target_update_freq: 250, min_steps_train: 500}}
+  double_dqn: {method: double_dqn, params: {gamma: 0.99, target_update_freq: 250, min_steps_train: 500}}

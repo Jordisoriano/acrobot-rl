@@ -14,13 +14,13 @@ methods:
     method: heuristic
   qlearning:
     method: qlearning
-    params: {alpha: 0.4, gamma: 0.99, n_bins: 6}
+    params: {alpha: 0.05, gamma: 0.99, n_bins: 4}
   # experimento adicional: Q-learning con 6 veces más episodios, para ver
   # si la diferencia con DQN es de presupuesto o de representación
   qlearning_long:
     method: qlearning
     train_episodes: 3000
-    params: {alpha: 0.4, gamma: 0.99, n_bins: 6}
+    params: {alpha: 0.05, gamma: 0.99, n_bins: 4}
   dqn:
     method: dqn
     params: &dqn_params {gamma: 0.99, learning_rate: 0.001, batch_size: 64, hidden_layer_sizes: [64, 64],

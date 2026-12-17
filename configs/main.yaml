@@ -1,0 +1,30 @@
+# Experimento principal: todos los métodos con los hiperparámetros elegidos
+# a partir de los barridos (configs/sweep_*.yaml) y 10 semillas.
+name: main
+env_id: Acrobot-v1
+train_episodes: 500
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+epsilon: {max: 1.0, min: 0.01, percentage_target: 0.25}
+eval: {every_episodes: 25, episodes_during_training: 10, final_episodes: 100}
+save_model: true
+methods:
+  random:
+    method: random
+  heuristic:
+    method: heuristic
+  qlearning:
+    method: qlearning
+    params: {alpha: 0.4, gamma: 0.99, n_bins: 6}
+  # experimento adicional: Q-learning con 6 veces más episodios, para ver
+  # si la diferencia con DQN es de presupuesto o de representación
+  qlearning_long:
+    method: qlearning
+    train_episodes: 3000
+    params: {alpha: 0.4, gamma: 0.99, n_bins: 6}
+  dqn:
+    method: dqn
+    params: &dqn_params {gamma: 0.99, learning_rate: 0.001, batch_size: 64, hidden_layer_sizes: [64, 64],
+                         replay_buffer_size: 50000, min_steps_train: 1000, target_update_freq: 250, train_freq: 1}
+  double_dqn:
+    method: double_dqn
+    params: *dqn_params

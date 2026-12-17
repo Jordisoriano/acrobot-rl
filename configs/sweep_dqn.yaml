@@ -1,0 +1,15 @@
+# Barrido uno a uno de DQN. target_update_freq = 1 equivale a no tener red
+# objetivo (se copia en cada paso), así que sirve también de ablación.
+name: sweep_dqn
+env_id: Acrobot-v1
+train_episodes: 500
+seeds: [0, 1, 2, 3, 4]
+epsilon: {max: 1.0, min: 0.01, percentage_target: 0.25}
+eval: {every_episodes: 25, episodes_during_training: 10, final_episodes: 100}
+base:
+  method: dqn
+  params: {gamma: 0.99, learning_rate: 0.001, batch_size: 64, hidden_layer_sizes: [64, 64],
+           replay_buffer_size: 50000, min_steps_train: 1000, target_update_freq: 250, train_freq: 1}
+sweep:
+  gamma: [0.9, 0.95, 0.98, 0.99, 0.995]
+  target_update_freq: [1, 50, 250, 1000, 2500]

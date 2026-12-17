@@ -1,0 +1,501 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noquoting]{babel}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{float}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black}
+\graphicspath{{../figures/}}
+\decimalpoint
+
+% ---- datos de la portada: RELLENAR ----
+\newcommand{\autor}{Jordi Soriano Rubio}
+\newcommand{\repo}{https://github.com/Jordisoriano/acrobot-rl}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{2cm}
+{\large Introducción a la Inteligencia Artificial\par}
+{\normalsize Grado en Ciencia de Datos e Inteligencia Artificial · Universidad Miguel Hernández\par}
+\vspace{2.5cm}
+{\LARGE\bfseries Aprender a levantar el Acrobot:\\[4pt] Q-learning discretizado, DQN y Double DQN\par}
+\vspace{1.5cm}
+{\large Trabajo de la asignatura · Curso 2026/27\par}
+\vspace{2cm}
+{\large \autor\par}
+\vspace{1cm}
+{\normalsize Repositorio: \url{\repo}\par}
+\vfill
+{\small 18 de diciembre de 2026\par}
+\end{titlepage}
+
+%=====================================================================
+\section{Introducción}
+
+El Acrobot es un péndulo doble con un único motor, situado en la articulación
+entre los dos eslabones (el «codo»). El hombro gira libremente. El objetivo es
+levantar el extremo del segundo eslabón por encima de una altura, partiendo de
+la posición de reposo colgando hacia abajo. Como el par del motor es pequeño,
+no basta con empujar en una dirección: hay que \emph{bombear energía},
+balanceando el sistema de un lado a otro como quien se impulsa en un columpio.
+
+Me interesa porque es un problema de control subactuado clásico
+(Sutton, 1996) con un estado continuo de dimensión baja, lo que permite
+comparar en el mismo problema las dos familias de métodos vistas en la
+Unidad~3: los métodos tabulares (Tema~6), que obligan a discretizar el estado,
+y DQN (Tema~7), que aproxima $Q$ con una red neuronal. Además se puede entrenar
+en CPU en pocos minutos, así que es posible repetir cada experimento con
+varias semillas y hacer barridos de hiperparámetros, que es lo que pide el
+trabajo. No es ninguno de los entornos usados en clase (CliffWalking, Taxi,
+FrozenLake, LunarLander, CartPole).
+
+Se comparan tres métodos programados por mí: \textbf{Q-learning con
+discretización} (adaptado de la Práctica~7A), \textbf{DQN} (adaptado de la
+Práctica~7B) y \textbf{Double DQN} (van Hasselt et al., 2016), que es el método
+no visto en clase. Como referencia se usan un agente aleatorio y una política
+heurística escrita a mano.
+
+%=====================================================================
+\section{Entorno y formulación como MDP}
+
+Se usa \texttt{Acrobot-v1} de Gymnasium 1.4.0 (Towers et al., 2024) sin
+modificar.
+
+\paragraph{Estados.} El estado físico son los dos ángulos y sus velocidades
+$(\theta_1,\theta_2,\dot\theta_1,\dot\theta_2)$, donde $\theta_1$ es el ángulo
+del primer eslabón respecto a la vertical hacia abajo y $\theta_2$ el del
+segundo respecto al primero. El entorno observa
+$s=(\cos\theta_1,\sin\theta_1,\cos\theta_2,\sin\theta_2,\dot\theta_1,\dot\theta_2)\in\mathbb{R}^6$,
+con $\dot\theta_1\in[-4\pi,4\pi]$ y $\dot\theta_2\in[-9\pi,9\pi]$ rad/s. Usar
+seno y coseno evita el salto de $-\pi$ a $\pi$. El estado es markoviano: las
+cuatro variables determinan la evolución (el entorno integra las ecuaciones
+del movimiento con Runge-Kutta de orden 4 y paso de 0,2\,s).
+
+\paragraph{Acciones.} Tres acciones discretas: par de $-1$, $0$ o $+1$\,N·m en
+el codo ($A=\{0,1,2\}$).
+
+\paragraph{Recompensa.} $r=-1$ en cada paso en que no se alcanza el objetivo y
+$r=0$ en el paso en que se alcanza. Maximizar el retorno equivale a llegar al
+objetivo en el menor número de pasos: el retorno sin descuento es
+$-(\text{pasos}-1)$.
+
+\paragraph{Fin de episodio y truncamiento.} El episodio \emph{termina}
+(estado terminal) cuando $-\cos\theta_1-\cos(\theta_1+\theta_2)>1$, es decir,
+cuando el extremo sube más de un eslabón por encima del hombro. Se
+\emph{trunca} a los 500 pasos (retorno mínimo $-500$). La distinción importa en
+el código: solo en un estado terminal se toma $Q(s',\cdot)=0$ en el objetivo;
+en un truncamiento el episodio se corta por tiempo pero el estado no es
+terminal, así que se mantiene el término $\gamma\max_a Q(s',a)$.
+
+\paragraph{Factor de descuento.} El entorno no fija $\gamma$. Se usa
+$\gamma=0{,}99$, elegido con el barrido de DQN (apartado~\ref{sec:res}); con
+episodios de hasta 500 pasos, un $\gamma$ cercano a 1 hace que el agente
+«vea» el objetivo desde lejos.
+
+\paragraph{Estado inicial.} Las cuatro variables se sortean uniformemente en
+$[-0{,}1;\,0{,}1]$: el péndulo empieza casi colgando y casi quieto.
+
+\paragraph{Discretización para el método tabular.}
+La tabla $Q$ necesita estados discretos. A partir de la observación se
+recuperan $\theta_1=\operatorname{atan2}(\sin\theta_1,\cos\theta_1)$ y
+$\theta_2$, y cada una de las cuatro variables
+$(\theta_1,\theta_2,\dot\theta_1,\dot\theta_2)$ se divide en $n$ intervalos
+iguales con \texttt{np.digitize}, como en la Práctica~7A. Los ángulos cubren
+$[-\pi,\pi]$. Para las velocidades se usa el 50\,\% central del rango
+($\pm2\pi$ y $\pm4{,}5\pi$), porque los valores extremos casi no se visitan y
+las celdas de los extremos recogen todo lo que queda fuera. Con $n=6$ (el valor
+elegido por el barrido) hay $6^4=1296$ estados y $3888$ valores $Q$. La tabla
+es un \texttt{defaultdict}, así que solo ocupa memoria lo visitado. Se
+discretizan los ángulos y no los senos y cosenos porque así bastan 4 variables
+en lugar de 6: con 6 variables y $n=6$ habría $46\,656$ estados.
+
+%=====================================================================
+\section{Métodos}
+
+Todos los agentes comparten el mismo bucle de entrenamiento
+(\texttt{acrobot\_rl/experiment.py}) y la misma exploración
+$\varepsilon$-greedy con decaimiento geométrico de la Práctica~6:
+$\varepsilon_{k+1}=\max(\varepsilon_{\min},\,\delta\,\varepsilon_k)$ por
+episodio, con $\varepsilon$ de 1 a 0,01 en el 25\,\% de los episodios (regla
+25/75).
+
+\subsection{Baselines}
+\textbf{Aleatorio:} acción uniforme en cada paso. \textbf{Heurística de bombeo
+de energía:} aplicar par $-1$ si $\dot\theta_1>0$ y $+1$ si no, es decir, un
+par de sentido contrario al giro del primer eslabón. Se eligió probando 7
+reglas de una línea (signo de $\dot\theta_1$, de $\dot\theta_2$, de su suma y
+diferencia, y par constante) con 20 episodios cada una; la regla con el signo
+cambiado ($+1$ si $\dot\theta_1>0$) no llega nunca al objetivo. Esta baseline
+es exigente: representa lo que consigue alguien que conoce la física del
+problema sin aprender nada.
+
+\subsection{Q-learning con discretización}
+Q-learning tabular (Tema~6, Práctica~6) sobre el estado discretizado $\phi(s)$:
+\[
+Q(\phi(s),a)\leftarrow Q(\phi(s),a)+\alpha\Big[r+\gamma\max_{a'}Q(\phi(s'),a')-Q(\phi(s),a)\Big],
+\]
+con el término $\gamma\max$ anulado si $s'$ es terminal. Es off-policy: aprende
+la política voraz mientras se comporta con $\varepsilon$-greedy. Los
+hiperparámetros son $\alpha$, $\gamma$ y el número de intervalos $n$. El
+principal inconveniente es que dos estados de la misma celda comparten valor
+aunque físicamente no sean equivalentes (la discretización hace que el
+problema deje de ser exactamente markoviano) y que no hay generalización entre
+celdas vecinas.
+
+\subsection{DQN}
+DQN (Mnih et al., 2015; Tema~7) sustituye la tabla por una red
+$Q_\theta(s,\cdot)$ que recibe las 6 componentes de la observación y devuelve
+los 3 Q-valores. Siguiendo la Práctica~7B, la red es un
+\texttt{MLPRegressor} de scikit-learn con dos capas ocultas de 64 neuronas
+ReLU, salida lineal y optimizador Adam ($\eta=10^{-3}$), entrenado con
+\texttt{partial\_fit} (un paso de gradiente por llamada). Los dos componentes
+que estabilizan el aprendizaje son:
+\begin{itemize}
+\item \textbf{Memoria de repetición} circular de $50\,000$ transiciones
+$(s,a,r,s',\text{terminal})$; en cada paso de entorno se sortea un minilote de
+64 transiciones. El entrenamiento empieza cuando hay 1000 transiciones.
+\item \textbf{Red objetivo} $Q_{\hat\theta}$, copia congelada de la red online
+que se sincroniza cada $C$ pasos. El objetivo de cada transición es
+$y=r+\gamma\max_{a'}Q_{\hat\theta}(s',a')$ (o $y=r$ si $s'$ es terminal).
+\end{itemize}
+Como \texttt{MLPRegressor} ajusta todas las salidas a la vez, para las acciones
+no tomadas se usa como objetivo la propia predicción de la red (error nulo), de
+modo que solo se corrige $Q(s,a)$ de la acción realizada: es la pérdida
+cuadrática de DQN con \texttt{gather}, escrita sin PyTorch. Respecto a la
+práctica, el cálculo de los objetivos está vectorizado en lugar de hacerse con
+un bucle sobre el minilote, y la red se inicializa con semilla para que los
+experimentos sean reproducibles.
+
+\subsection{Double DQN (método no visto en clase)}
+El operador $\max$ del objetivo de DQN usa la misma red para \emph{elegir} la
+mejor acción en $s'$ y para \emph{valorarla}. Si los Q-valores tienen ruido, el
+máximo de valores ruidosos tiende a ser mayor que el máximo de los valores
+reales: DQN sobreestima de forma sistemática (van Hasselt et al., 2016). Double
+DQN separa las dos funciones: la red online elige la acción y la red objetivo
+la valora,
+\[
+y^{\text{Double}}=r+\gamma\,Q_{\hat\theta}\!\Big(s',\,\arg\max_{a'}Q_\theta(s',a')\Big).
+\]
+Es el método nombrado en la diapositiva de variantes del Tema~7 pero no
+desarrollado en clase. En el código es un cambio de tres líneas en
+\texttt{compute\_targets} (\texttt{acrobot\_rl/dqn.py}); todo lo demás
+(arquitectura, memoria, red objetivo e hiperparámetros) es igual que en DQN,
+para que la comparación aísle el efecto del objetivo.
+
+%=====================================================================
+\section{Diseño experimental}\label{sec:diseno}
+
+\paragraph{Presupuesto y condiciones iguales.} Cada método de aprendizaje se
+entrena durante \textbf{500 episodios}, con la misma exploración
+$\varepsilon$-greedy, en el mismo entorno y con las mismas semillas. El
+criterio de parada es ese número fijo de episodios, decidido antes de los
+experimentos; no hay parada temprana ni se guarda el «mejor» modelo, sino el
+del final del entrenamiento. Como experimento adicional, Q-learning se entrena
+también 3000 episodios para separar el efecto del presupuesto del de la
+representación.
+
+\paragraph{Semillas.} En cada ejecución se fijan las semillas de Python, NumPy,
+el espacio de acciones, el \texttt{reset} del entorno y la inicialización y
+el muestreo de la red. Los barridos usan 5 semillas (0--4) y el experimento
+final 10 (0--9). Ejecutar dos veces la misma configuración da exactamente el
+mismo resultado (lo comprobé: en el barrido de Q-learning la configuración base
+aparece dos veces y los 5 resultados coinciden).
+
+\paragraph{Barridos.} Uno a uno alrededor de una configuración base, con 5
+valores por hiperparámetro:
+Q-learning, $\alpha\in\{0{,}02;0{,}05;0{,}1;0{,}2;0{,}4\}$ y
+$n\in\{4,6,8,10,12\}$ (base $\alpha=0{,}1$, $n=8$);
+DQN, $\gamma\in\{0{,}9;0{,}95;0{,}98;0{,}99;0{,}995\}$ y
+$C\in\{1,50,250,1000,2500\}$ pasos (base $\gamma=0{,}99$, $C=250$).
+$C=1$ copia la red en cada paso, que equivale a no tener red objetivo, así que
+ese valor sirve además de \emph{ablation} de la red objetivo. Double DQN usa
+los mismos hiperparámetros que DQN.
+
+\paragraph{Evaluación separada del entrenamiento.} Cada 25 episodios se evalúa
+la política voraz ($\varepsilon=0$, sin actualizar nada) en 10 episodios. Al
+final, la política se evalúa en \textbf{100 episodios voraces} con semillas de
+entorno (100\,000--100\,099) que no se usan nunca en el entrenamiento y que son
+las mismas para todos los métodos.
+
+\paragraph{Métricas.} Retorno de evaluación (media $\pm$ desviación típica
+entre semillas), tasa de éxito (porcentaje de episodios que terminan antes de
+los 500 pasos), eficiencia de muestras (pasos de entorno hasta que la
+evaluación intermedia alcanza $-100$, umbral de «resuelto» que Gymnasium define
+para Acrobot, fijado antes de ver los resultados) y coste (tiempo de
+entrenamiento).
+
+\paragraph{Hardware.} Portátil con Intel Core Ultra 7 155H (16 núcleos) y
+32\,GB de RAM, sin GPU. Las ejecuciones se lanzan en paralelo, un proceso por
+ejecución con una sola hebra, así que los tiempos de la tabla son por
+ejecución con la CPU compartida.
+
+%=====================================================================
+\section{Resultados}\label{sec:res}
+
+\subsection{Barridos de hiperparámetros}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{sweeps.png}
+\caption{Retorno de la evaluación final (100 episodios voraces) para cada
+valor del barrido. Punto grande: media de 5 semillas; barra: desviación típica
+entre semillas; puntos negros: cada semilla. Arriba, Q-learning discretizado;
+abajo, DQN.}
+\label{fig:sweeps}
+\end{figure}
+
+\textbf{Q-learning.} Con $\alpha=0{,}02$ el agente aprende demasiado despacio
+para 500 episodios ($-386$); a partir de $\alpha=0{,}1$ las diferencias quedan
+dentro de la variabilidad entre semillas, y $\alpha=0{,}4$ da la media más alta
+($-259$) y la menor dispersión. El número de intervalos muestra el compromiso
+típico de la discretización: con $n=4$ (256 estados) las celdas son tan grandes
+que mezclan situaciones que piden acciones distintas, y con $n=12$
+($20\,736$ estados) hay tantas celdas que en 500 episodios la mayoría se
+visitan pocas veces. El óptimo está en $n=6$ ($-224$). Para el experimento
+final se usa $\alpha=0{,}4$ y $n=6$.
+
+\textbf{DQN.} El factor de descuento es el hiperparámetro más importante del
+trabajo. Con $\gamma=0{,}9$ ninguna semilla aprende ($-500$): el horizonte
+efectivo $1/(1-\gamma)\approx10$ pasos es mucho más corto que los
+$\approx$80--100 pasos que se tarda en subir el péndulo, así que, con una
+recompensa de $-1$ constante, todos los estados lejanos al objetivo valen casi
+lo mismo ($\approx-10$) y la red no tiene ninguna señal que la guíe. El
+rendimiento mejora de forma monótona con el horizonte hasta $\gamma=0{,}99$
+($-84{,}7\pm1{,}4$); $\gamma=0{,}995$ da lo mismo. Se elige $\gamma=0{,}99$
+por ser el más estable entre semillas.
+
+La frecuencia de sincronización $C$ tiene un óptimo claro entre 50 y 250
+pasos ($-87$ y $-85$, todas las semillas resuelven el problema). Los dos
+extremos fallan por motivos distintos. Con $C=1$ (equivale a \emph{no} tener
+red objetivo), dos de las cinco semillas no aprenden nunca ($-500$) y las otras
+tres se quedan en $-87$ a $-114$: es el problema del objetivo móvil del
+Tema~7, la red persigue un objetivo que cambia con cada paso de gradiente.
+Con $C=2500$ el objetivo se actualiza tan pocas veces (unas 50 en todo el
+entrenamiento) que el valor se propaga muy despacio y cuatro de cinco semillas
+no resuelven el problema en 500 episodios. Se elige $C=250$.
+
+\subsection{Comparación final de los métodos}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{learning_curves.png}
+\caption{Curvas de aprendizaje (10 semillas por método; línea: media, banda:
+$\pm$ una desviación típica). (a) Retorno de la política voraz evaluada cada
+25 episodios en 10 episodios. (b) Retorno de los episodios de entrenamiento
+(con exploración), suavizado con una media móvil de 25 episodios, frente a los
+pasos de entorno consumidos. Líneas discontinuas: baselines; línea de puntos:
+umbral $-100$.}
+\label{fig:curves}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\resizebox{\textwidth}{!}{\input{../results/table_main.tex}}
+\caption{Evaluación final: 100 episodios voraces por semilla con semillas de
+entorno no usadas en el entrenamiento, 10 semillas por método. Retorno: media
+$\pm$ desviación típica de las 10 medias por semilla. Éxito: episodios que
+terminan antes de 500 pasos. Pasos entreno: pasos de entorno en los 500 (o 3000)
+episodios. Última columna numérica: semillas cuya evaluación intermedia
+alcanza $-100$ y mediana de los pasos necesarios. Tiempo: por ejecución, con
+la CPU compartida entre 15 procesos.}
+\label{tab:main}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{eval_boxplot.png}
+\caption{Distribución del retorno de los $1000$ episodios de evaluación de
+cada método (100 por semilla).}
+\label{fig:box}
+\end{figure}
+
+La tabla~\ref{tab:main} y las figuras~\ref{fig:curves} y~\ref{fig:box}
+resumen la comparación:
+\begin{itemize}
+\item \textbf{DQN} resuelve el problema en las 10 semillas: retorno de
+$-85{,}4\pm3{,}7$, éxito en el 99,7\,\% de los episodios, y supera el umbral de
+$-100$ tras una mediana de unos $22\,000$ pasos (100 episodios). Es el
+mismo nivel que la heurística ($-86{,}4$), así que el agente aprende, solo con
+la recompensa, una política tan buena como la regla diseñada a mano.
+\item \textbf{Double DQN} se comporta prácticamente igual: $-89{,}1\pm11{,}7$,
+99,2\,\% de éxito y $21\,000$ pasos hasta el umbral. La media es algo peor
+por una semilla ($-121$); la mediana es $-87{,}1$ frente a $-85{,}0$ de DQN. La
+diferencia no es significativa (Mann--Whitney sobre las 10 medias por semilla,
+$p=0{,}68$).
+\item \textbf{Q-learning discretizado} queda muy lejos: $-282\pm86$, con un
+82\,\% de éxito, y ninguna semilla alcanza el umbral. Con 6 veces más episodios
+(3000, unos $850\,000$ pasos, 15 veces los de DQN) mejora a $-236\pm72$ y 95\,\%
+de éxito, pero sigue a más de 150 pasos de DQN.
+\item El \textbf{agente aleatorio} casi nunca llega al objetivo (1\,\% de los
+episodios), lo que confirma que el problema exige una política coordinada.
+\end{itemize}
+
+\subsection{Política aprendida por Q-learning}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{qlearning_policy_map.png}
+\caption{Tabla $Q$ final de Q-learning ($n=6$, semilla 0). (a) $V(s)=\max_aQ(s,a)$
+sobre las celdas de $(\theta_1,\theta_2)$, promediando las celdas de velocidad
+visitadas (blanco: no visitado). (b) Acción voraz sobre $(\theta_1,\dot\theta_1)$:
+$+1$ si en todas las celdas visitadas con esos valores la mejor acción es el
+par $+1$, $-1$ si es el par $-1$, y valores intermedios si hay mezcla.}
+\label{fig:qmap}
+\end{figure}
+
+El mapa de valor (figura~\ref{fig:qmap}a) tiene sentido físico: los valores más
+bajos están en el centro ($\theta_1\approx0$, $\theta_2\approx0$: colgando), y
+los más altos (cerca de 0) cuando el primer eslabón está casi invertido
+($|\theta_1|>120^\circ$) y el segundo formando unos $90^\circ$ con él, que es
+justo donde el extremo está cerca de la línea objetivo. La política, en cambio
+(figura~\ref{fig:qmap}b), es muy fragmentada: no aparece la regla «par contrario
+a $\dot\theta_1$» que usa la heurística, sino una mezcla que cambia de celda a
+celda. Es lo que cabe esperar con celdas de $60^\circ$ y de $\approx2$\,rad/s:
+dentro de una misma celda hay estados que piden acciones opuestas.
+
+\subsection{¿Funciona Double DQN? Medida de la sobreestimación}
+
+Como Double DQN no mejora el retorno, comprobé si al menos hace lo que promete:
+reducir la sobreestimación de los Q-valores. Con cada red guardada se jugaron
+20 episodios voraces y en cada estado se comparó la predicción
+$\max_aQ_\theta(s_t,a)$ con el retorno descontado real $G_t$ obtenido desde ese
+estado (\texttt{overestimation.py}). En las cinco semillas con modelo de ambos
+métodos (5--9), el sesgo medio $\max_aQ-G_t$ es $+0{,}9\pm1{,}1$ para DQN y
+$+0{,}3\pm3{,}3$ para Double DQN, sobre valores de $Q\approx-32$. Es decir: la
+sobreestimación de DQN en este problema es pequeña (un 3\,\% del valor) y Double
+DQN la reduce algo en media, pero con mucha más variación entre semillas, y la
+diferencia no es concluyente con 5 semillas. En las 10 semillas de Double DQN,
+las dos con mayor sobreestimación (+11,6 y +7,1) son las que obtienen peores
+retornos reales en estos episodios. La implementación hace lo que debe (en
+\texttt{compute\_targets} la acción la elige la red online y el valor lo da la
+red objetivo), pero en Acrobot hay poco que corregir.
+
+%=====================================================================
+\section{Discusión y limitaciones}
+
+\paragraph{Por qué DQN supera tanto a Q-learning.} No es una cuestión de
+presupuesto: con 15 veces más experiencia, Q-learning sigue muy por debajo. La
+diferencia está en la \emph{representación}. La red recibe el estado continuo y
+generaliza: lo que aprende en un estado se transfiere a los estados parecidos.
+La tabla trata cada celda por separado y, sobre todo, mete en la misma celda
+estados que requieren acciones contrarias, así que el problema visto a través
+de la discretización deja de ser markoviano. Esto también explica que las
+políticas de Q-learning oscilen tanto durante el entrenamiento incluso con
+$\varepsilon=0{,}01$ (figura~\ref{fig:curves}a): una sola actualización con
+$\alpha=0{,}4$ puede cambiar la acción voraz de una celda grande, y con ello el
+comportamiento en muchos estados. El barrido de $n$ muestra que el problema no
+se arregla con celdas más pequeñas, porque entonces faltan visitas por celda.
+
+\paragraph{Por qué Double DQN no aporta.} La sobreestimación aparece cuando hay
+ruido en los Q-valores y muchas acciones entre las que elegir el máximo. En
+Acrobot hay solo 3 acciones, la dinámica es determinista y la recompensa es
+siempre $-1$, así que el objetivo de DQN tiene poco ruido y el sesgo medido es
+pequeño. Van Hasselt et al.\ (2016) muestran la mejora en juegos de Atari con
+hasta 18 acciones y recompensas variables. Es un resultado negativo, pero
+informativo: una mejora de un método no tiene por qué notarse en todos los
+problemas.
+
+\paragraph{Inestabilidad de DQN.} Aunque la media final es buena, las curvas
+de evaluación tienen caídas puntuales: en 7 de las 10 semillas de DQN hay al
+menos una evaluación intermedia peor que $-120$ en los últimos 200 episodios
+(hasta $-251$), y luego el agente se recupera. Es el olvido catastrófico del
+Tema~7. Como el criterio de parada es un número fijo de episodios, el resultado
+final depende en parte de en qué momento cae el último episodio; una semilla
+de Double DQN ($-121$) acabó justo en una de esas caídas.
+
+\paragraph{La heurística.} Una regla de una línea consigue $-86{,}4$, lo mismo
+que DQN. El valor del aprendizaje por refuerzo aquí no es superar a la regla,
+sino encontrar una política equivalente sin conocer la física del problema.
+También indica que en Acrobot probablemente hay poco margen por encima de
+$\approx-80$: las mejores semillas de DQN llegan a $-80$.
+
+\paragraph{Limitaciones.}
+\begin{itemize}
+\item Los barridos son de uno en uno: no se exploran interacciones (por ejemplo,
+$\alpha$ y $n$ juntos, o $C$ y la tasa de aprendizaje de la red).
+\item 5 semillas en los barridos y 10 en el experimento final son suficientes
+para las diferencias grandes (tabular frente a DQN), pero no para distinguir
+DQN de Double DQN.
+\item Los tiempos de entrenamiento están medidos con la CPU compartida entre
+15 procesos, así que solo sirven para comparar métodos entre sí. Usar
+\texttt{MLPRegressor} es cómodo y coherente con la práctica, pero mucho más
+lento que una red en PyTorch, porque cada llamada a \texttt{predict} tiene un
+coste fijo alto.
+\item Para cinco semillas de DQN del experimento final se reutilizaron los
+resultados del barrido, porque la configuración y la semilla son idénticas
+(el código es determinista). Por eso solo hay modelos guardados de las
+semillas 5--9 de DQN.
+\item No se ha probado \emph{reward shaping} ni otras variantes (Dueling DQN,
+\emph{prioritized replay}).
+\end{itemize}
+
+%=====================================================================
+\section{Conclusiones}
+
+\begin{itemize}
+\item Acrobot se formula de forma natural como un MDP con recompensa de $-1$
+por paso; la clave para resolverlo es un factor de descuento con horizonte
+suficiente: con $\gamma=0{,}9$ DQN no aprende nada y con $\gamma=0{,}99$
+resuelve el problema en todas las semillas.
+\item DQN, con memoria de repetición y red objetivo ($C=250$), alcanza
+$-85{,}4\pm3{,}7$, el mismo nivel que una heurística diseñada con conocimiento
+físico, en unos $57\,000$ pasos de entorno.
+\item La red objetivo es imprescindible: sin ella ($C=1$) dos de cinco semillas
+no aprenden; y sincronizarla demasiado poco ($C=2500$) también falla.
+\item Q-learning con discretización queda muy por detrás ($-282$, y $-236$ con
+6 veces más episodios). La limitación es la representación tabular, no la
+cantidad de experiencia.
+\item Double DQN, el método no visto en clase, funciona como se espera pero no
+mejora a DQN en este problema, porque la sobreestimación de DQN en Acrobot es
+pequeña (en torno al 3\,\% del valor).
+\end{itemize}
+
+%=====================================================================
+\section{Declaración de uso de IA}
+
+He usado el asistente Claude (Anthropic) en este trabajo para: (1) revisar el
+temario de la asignatura y adaptar el código de las Prácticas~6 y~7 a Acrobot;
+(2) escribir y depurar el código de los agentes, el bucle de experimentos, los
+scripts de figuras y el análisis de la sobreestimación; (3) proponer la
+estructura de la memoria y redactar un primer borrador.
+
+Lo que he comprobado por mi cuenta: [COMPLETAR antes de entregar; por ejemplo:
+que la regla de actualización de Q-learning y el objetivo de DQN y Double DQN
+coinciden con las fórmulas de las diapositivas; que dos ejecuciones con la
+misma semilla dan el mismo resultado; que los números de la memoria coinciden
+con los CSV de \texttt{results/}; que entiendo cada línea de
+\texttt{qlearning\_discrete.py} y \texttt{dqn.py}; que el agente se comporta
+como dicen las figuras ejecutando \texttt{demo.py}].
+
+%=====================================================================
+\section*{Referencias}
+\begin{itemize}
+\item[] Mnih, V. et al. (2015). Human-level control through deep reinforcement
+learning. \emph{Nature}, 518, 529--533.
+\item[] Pedregosa, F. et al. (2011). Scikit-learn: Machine learning in Python.
+\emph{Journal of Machine Learning Research}, 12, 2825--2830.
+\item[] Sutton, R. S. (1996). Generalization in reinforcement learning:
+Successful examples using sparse coarse coding. \emph{Advances in Neural
+Information Processing Systems 8}, 1038--1044.
+\item[] Sutton, R. S. y Barto, A. G. (2018). \emph{Reinforcement Learning: An
+Introduction} (2.ª ed.). MIT Press.
+\item[] Towers, M. et al. (2024). Gymnasium: A standard interface for
+reinforcement learning environments. \emph{arXiv:2407.17032}.
+\item[] van Hasselt, H., Guez, A. y Silver, D. (2016). Deep reinforcement
+learning with double Q-learning. \emph{AAAI Conference on Artificial
+Intelligence}, 2094--2100.
+\item[] Cabrera, J. J. y Gil, A. (2026). Diapositivas de los Temas 6 y 7 y
+guiones de las Prácticas 6 y 7. Introducción a la Inteligencia Artificial,
+UMH.
+\end{itemize}
+
+\end{document}

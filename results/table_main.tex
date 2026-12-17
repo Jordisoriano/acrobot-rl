@@ -1,0 +1,12 @@
+\begin{tabular}{lrrrrrr}
+\toprule
+Método & Retorno eval. & Éxito & Long. episodio & Pasos entreno & Semillas $\geq -100$ (pasos) & Tiempo (s) \\
+\midrule
+Aleatorio & $-498.9 \pm 1.2$ & 1\,\% & 499 & -- & -- & -- \\
+Heurística (bombeo) & $-86.4 \pm 0.0$ & 100\,\% & 87 & -- & -- & -- \\
+Q-learning discretizado & $-282.0 \pm 86.4$ & 82\,\% & 283 & 164k & 0/10 & 137 \\
+Q-learning discretizado (3000 ep.) & $-235.9 \pm 71.8$ & 95\,\% & 237 & 850k & 0/10 & 566 \\
+DQN & $-85.4 \pm 3.7$ & 100\,\% & 86 & 57k & 10/10 (22k) & 387 \\
+Double DQN & $-89.1 \pm 11.7$ & 99\,\% & 90 & 57k & 10/10 (21k) & 397 \\
+\bottomrule
+\end{tabular}

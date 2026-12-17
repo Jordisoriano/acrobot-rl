@@ -1,0 +1,14 @@
+# Barrido uno a uno de Q-learning discretizado.
+# Se cambia un hiperparámetro cada vez; los demás quedan como en 'base'.
+name: sweep_qlearning
+env_id: Acrobot-v1
+train_episodes: 500
+seeds: [0, 1, 2, 3, 4]
+epsilon: {max: 1.0, min: 0.01, percentage_target: 0.25}
+eval: {every_episodes: 25, episodes_during_training: 10, final_episodes: 100}
+base:
+  method: qlearning
+  params: {alpha: 0.1, gamma: 0.99, n_bins: 8}
+sweep:
+  alpha: [0.02, 0.05, 0.1, 0.2, 0.4]
+  n_bins: [4, 6, 8, 10, 12]
